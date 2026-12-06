@@ -1176,15 +1176,42 @@ const errorScript = `
         function send(message) {
             if (window.parent !== window) window.parent.postMessage({ type: 'lb-error', message: String(message) }, '*');
         }
-        window.addEventListener('error', function(e) {
-            send(e.message);
+        function sendReady() {
+            if (window.parent !== window) window.parent.postMessage({ type: 'lb-ready' }, '*');
+        }
+        // Alerte inoffensive du navigateur : l'application continue de fonctionner
+        function isHarmless(message) {
+            return /ResizeObserver loop/i.test(String(message));
+        }
+        // Un écran d'erreur remplace l'application seulement si rien n'a pu s'afficher
+        function showErrorBox(title, message) {
             const root = document.getElementById('root');
-            if (root) {
-                root.innerHTML = '<div style="color:#ef4444; padding:20px; font-family:monospace; background:#fee2e2; border:1px solid #f87171; border-radius:8px; margin:20px; width:calc(100% - 40px); box-sizing:border-box;"><b>❌ Erreur React :</b><br>' + e.message + '</div>';
+            if (!root || root.childElementCount) return;
+            const box = document.createElement('div');
+            box.style.cssText = 'color:#ef4444; padding:20px; font-family:monospace; background:#fee2e2; border:1px solid #f87171; border-radius:8px; margin:20px; width:calc(100% - 40px); box-sizing:border-box;';
+            const heading = document.createElement('b');
+            heading.textContent = title;
+            box.appendChild(heading);
+            box.appendChild(document.createElement('br'));
+            box.appendChild(document.createTextNode(String(message)));
+            root.appendChild(box);
+        }
+        window.addEventListener('error', function(e) {
+            if (isHarmless(e.message)) {
+                e.stopImmediatePropagation();
+                return;
             }
+            send(e.message);
+            showErrorBox('❌ Erreur React :', e.message);
+            sendReady();
         });
         window.addEventListener('unhandledrejection', function(e) {
-            send((e.reason && e.reason.message) || e.reason);
+            const message = (e.reason && e.reason.message) || e.reason;
+            if (!isHarmless(message)) send(message);
+        });
+        // Le démarrage est terminé : Reactor peut relancer cet aperçu à la prochaine ouverture
+        window.addEventListener('load', function() {
+            setTimeout(sendReady, 300);
         });
         // Erreurs attrapées au démarrage de l'application
         const target = document.getElementById('root');
@@ -1266,7 +1293,15 @@ const errorScript = `
                 throw new Error("Aucun composant React principal détecté. Veuillez nommer votre composant principal 'App' ou utiliser 'export default'.");
             }
         } catch (err) {
-            document.getElementById('root').innerHTML = '<div style="color:#ef4444; padding:20px; font-family:monospace; background:#fee2e2; border:1px solid #f87171; border-radius:8px; margin:20px; box-sizing:border-box;"><b>❌ Erreur d\\'exécution :</b><br>' + err.message + '</div>';
+            // Le message est affiché comme du texte, jamais comme du HTML
+            const root = document.getElementById('root');
+            root.textContent = '';
+            const box = document.createElement('div');
+            box.style.cssText = 'color:#ef4444; padding:20px; font-family:monospace; background:#fee2e2; border:1px solid #f87171; border-radius:8px; margin:20px; box-sizing:border-box;';
+            const heading = document.createElement('b');
+            heading.textContent = "❌ Erreur d'exécution :";
+            box.append(heading, document.createElement('br'), document.createTextNode(err.message));
+            root.append(box);
         }
     <\/script>
 </body>
@@ -1293,12 +1328,22 @@ try {
         iframe.style.height = '100%';
         iframe.style.border = 'none';
         iframe.srcdoc = html;
+        // Garde-fou : retiré quand l'aperçu a fini de démarrer ; il retient l'empreinte de ce code
+        try { localStorage.setItem('lb-preview-guard', `${PREVIEW_SESSION}|${codeFingerprint(rawCode)}`); } catch (err) { console.warn(err); }
         domElements.previewArea.appendChild(iframe);
     }
     showMessage("✅ Aperçu mis à jour");
 } catch (err) {
     if (domElements.previewArea) {
-        domElements.previewArea.innerHTML = `<div class="error" style="color:red;padding:20px;background:#fee2e2;border-radius:8px;font-family:monospace;font-size:0.8rem;margin:10px;"><b>Erreur Compilation:</b><br>${err.message}</div>`;
+        // Le message contient des morceaux du code : il est affiché comme du texte, jamais comme du HTML
+        const box = document.createElement('div');
+        box.className = 'error';
+        box.style.cssText = 'color:red;padding:20px;background:#fee2e2;border-radius:8px;font-family:monospace;font-size:0.8rem;margin:10px;white-space:pre-wrap;';
+        const title = document.createElement('b');
+        title.textContent = 'Erreur Compilation:';
+        box.append(title, document.createElement('br'), document.createTextNode(err.message));
+        domElements.previewArea.textContent = '';
+        domElements.previewArea.append(box);
     }
     showError(`Échec : ${err.message}`);
 }
@@ -1346,6 +1391,14 @@ function savePreviewStorage(event) {
     localStorage.setItem(PREVIEW_STORAGE_KEY, text);
 }
 window.addEventListener('message', savePreviewStorage);
+// Stockage du téléphone plein : message clair au lieu d'un échec silencieux
+function explainStorageError(event) {
+    const text = String((event.reason && event.reason.message) || event.message || '');
+    if (!/quota/i.test(text)) return;
+    showError("Stockage du téléphone plein : le dernier changement n'est pas enregistré. Supprime un projet ou vide l'historique, puis recommence.");
+}
+window.addEventListener('error', explainStorageError);
+window.addEventListener('unhandledrejection', explainStorageError);
 
 async function exportFullHtml() {
     const rawCode = domElements.reactCode ? domElements.reactCode.value.trim() : "";
@@ -1651,7 +1704,8 @@ async function createReadmeIfMissing(owner, repo, token) {
             r.readAsDataURL(blob);
         });
     }
-    function showMessage(msg) { if (domElements.statusDiv) { domElements.statusDiv.innerHTML = msg; domElements.statusDiv.classList.remove('error'); } }
+    // textContent : un nom de projet ou une erreur ne sont jamais interprétés comme du HTML
+    function showMessage(msg) { if (domElements.statusDiv) { domElements.statusDiv.textContent = msg; domElements.statusDiv.classList.remove('error'); } }
     // textContent : les balises citées dans une erreur restent lisibles
     function showError(msg) { if (domElements.statusDiv) { domElements.statusDiv.textContent = `❌ ${msg}`; domElements.statusDiv.classList.add('error'); } }
 
@@ -2766,10 +2820,16 @@ let lastFeedback = '';
 function handlePreviewMessage(event) {
     const frame = domElements.previewArea.querySelector('iframe');
     if (!frame || event.source !== frame.contentWindow) return;
-    if (!event.data || event.data.type !== 'lb-error' || lastRuntimeError) return;
+    if (!event.data) return;
+    // L'aperçu a fini de démarrer : pas de boucle infinie
+    if (event.data.type === 'lb-ready') {
+        try { localStorage.removeItem('lb-preview-guard'); } catch (err) { console.warn(err); }
+        return;
+    }
+    if (event.data.type !== 'lb-error' || lastRuntimeError) return;
 
     // La première erreur est gardée : c'est en général la cause
-    lastRuntimeError = event.data.message.slice(0, 500);
+    lastRuntimeError = String(event.data.message).slice(0, 500);
     document.getElementById('fixErrorBtn').hidden = false;
     // textContent : le message vient de l'application, il n'est pas interprété
     domElements.statusDiv.textContent = `❌ L'application a planté : ${lastRuntimeError}`;
@@ -2779,6 +2839,14 @@ function handlePreviewMessage(event) {
     if (freshCode === domElements.reactCode.value && previous && previous.trim()) {
         document.getElementById('rollbackBtn').hidden = false;
     }
+}
+// Identifie cette ouverture de Reactor
+const PREVIEW_SESSION = Math.random().toString(36).slice(2);
+// Empreinte courte d'un code : reconnaît le même code, sans le stocker deux fois
+function codeFingerprint(text) {
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+    return `${text.length}:${hash}`;
 }
 function buildErrorFeedback(source, message) {
     const found = message.match(/([A-Za-z_$][\w$]*) is not (?:defined|a function)|reading '([\w$]+)'/);
@@ -3223,8 +3291,15 @@ async function showProject() {
     renderHistory();
     await applyProjectMeta();
 
-    if (domElements.reactCode.value.trim()) await runInPreview();
-    else showMessage("🆕 Projet vide : touche « Protocole » pour démarrer.");
+    // Ce code a déjà bloqué l'aperçu sans le terminer : le relancer figerait Reactor à chaque ouverture
+    const code = domElements.reactCode.value;
+    // Un garde écrit pendant cette ouverture n'est pas un blocage : seul celui d'une ouverture précédente compte
+    const [guardSession, guardCode] = (localStorage.getItem('lb-preview-guard') || '').split('|');
+    const interrupted = code.trim() && guardSession !== PREVIEW_SESSION && guardCode === codeFingerprint(code.trim());
+
+    if (!code.trim()) showMessage("🆕 Projet vide : touche « Protocole » pour démarrer.");
+    else if (interrupted) showError("Ce code a bloqué l'aperçu la dernière fois (boucle infinie ?), il n'est pas relancé. Touche Annuler ou corrige le code, puis Tester.");
+    else await runInPreview();
     if (document.getElementById('reactIndexPanel').open) await refreshReactIndex();
 }
 async function openProject(id) {
@@ -3604,17 +3679,27 @@ function askCloudKey() {
 async function callCloud(path, body) {
     const key = localStorage.getItem('lb-cloud-key') || askCloudKey();
     if (!key) throw new Error("Clé requise.");
-    const response = await fetch(`${CLOUD_URL}${path}`, {
-        method: body ? 'POST' : 'GET',
-        headers: { 'Authorization': `Bearer ${key}`, ...(body && { 'Content-Type': 'application/json' }) },
-        body,
-        cache: 'no-store'
-    });
+    let response;
+    try {
+        response = await fetch(`${CLOUD_URL}${path}`, {
+            method: body ? 'POST' : 'GET',
+            headers: { 'Authorization': `Bearer ${key}`, ...(body && { 'Content-Type': 'application/json' }) },
+            body,
+            cache: 'no-store'
+        });
+    } catch (err) {
+        throw new Error("Serveur de sauvegarde injoignable : vérifie ta connexion.");
+    }
     if (response.status === 401) {
         localStorage.removeItem('lb-cloud-key');
         throw new Error("Clé incorrecte : touche à nouveau pour la ressaisir.");
     }
-    const result = await response.json();
+    let result;
+    try {
+        result = await response.json();
+    } catch (err) {
+        throw new Error(`Le serveur de sauvegarde a répondu de travers (${response.status}).`);
+    }
     if (!result.ok) throw new Error(result.error);
     return result;
 }
