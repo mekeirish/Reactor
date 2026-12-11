@@ -1,5 +1,5 @@
 const PREFIX="Reactor-";
-const CACHE="Reactor-v1796674895633";
+const CACHE="Reactor-v1797031795433";
 const ASSETS=['./','./index.html','./manifest.json','./icon.png','./icon-192.png'];
 self.addEventListener('install',e=>{
 self.skipWaiting();
