@@ -641,6 +641,12 @@ body.dark { --t-bleu: #8fb3d9; --t-vert: #93c4a4; --t-ambre: #d4ba87; --t-rouge:
 #advancedPanel > summary .btn-title { font-size: 0.8rem; }
 /* La fenêtre d'aide a déjà ses explications */
 .help-icon .btn-title { display: none; }
+#githubPanel { display: flex; flex-direction: column; gap: 0.4rem; }
+#githubPanel[hidden] { display: none; }
+#githubPanel p { margin: 0; font-size: 0.85rem; font-weight: 600; }
+#githubPanel button { min-height: var(--btn-h); padding: 0.5rem 0.75rem; text-align: left; font-size: 0.85rem; border-radius: var(--btn-radius); background: var(--btn-bg); color: var(--text); border: 1px solid var(--border-dark); }
+.gh-versions { display: flex; flex-direction: column; gap: 0.4rem; max-height: 240px; overflow: auto; font-size: 0.85rem; }
+.card #projectTools .square-btn.has-title { flex-basis: 21%; }
 /* Confort sur téléphone */
 @media (max-width: 640px) {
     /* L'écran entier sert : plus de cadre autour de la carte */
@@ -752,7 +758,11 @@ body.dark { --t-bleu: #8fb3d9; --t-vert: #93c4a4; --t-ambre: #d4ba87; --t-rouge:
     <button id="archiveBtn" class="square-btn" title="Archiver le projet sur GitHub" aria-label="Archiver le projet sur GitHub">
         <svg viewBox="0 0 24 24"><path d="M4 4h16v5H4zM6 9v11h12V9M12 12v5M9.5 14.5L12 17l2.5-2.5"></path></svg>
     </button>
+    <button id="githubBtn" class="square-btn" title="Synchro GitHub" aria-label="Synchro GitHub">
+        <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-4.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4.5l2-2.5M20 20v-5h-5"></path></svg>
+    </button>
 </div>
+<div id="githubPanel" hidden></div>
 <div id="historyPanel" hidden></div>
 <div class="react-blocks">
     <div class="ai-bar main-bar">
@@ -3224,6 +3234,7 @@ const BUTTON_TITLES = {
     '#historyBtn': "Historique",
     '#cloudKeyBtn': "Clé cloud",
     '#archiveBtn': "Archiver",
+    '#githubBtn': "GitHub",
     '#slicerBtn': "Découpeur",
     '#pasteApplyBtn': "Appliquer",
     '#runPreviewBtn': "Tester",
@@ -3623,6 +3634,8 @@ async function deleteProject() {
     domElements.previewArea.textContent = 'Aperçu';
     await projectStoreReady;
     await projDrop(project.id);
+    // Ses versions restent sur GitHub
+    ghMark(project.id, { removed: true });
     iconDrop(project.id);
     projects.list = projects.list.filter(p => p.id !== project.id);
     // Un projet archivé (☁️) n'est pas sur le téléphone : on ouvre le premier qui y est
@@ -3689,6 +3702,13 @@ domElements.iconInput.addEventListener('change', saveProjectIcon);
 const projectStoreReady = loadProjectStore();
 initProjects();
 document.getElementById('archiveBtn').addEventListener('click', archiveProject);
+document.getElementById('githubBtn').addEventListener('click', async () => {
+    const panel = document.getElementById('githubPanel');
+    panel.hidden = !panel.hidden;
+    await projectStoreReady;
+    renderGithub();
+});
+setInterval(ghAutoSync, 5000);
 document.getElementById('clearCodeBtn').addEventListener('click', async () => {
     if (!domElements.reactCode.value) return showError("Le champ est déjà vide.");
     if (!confirm("Vider le code ?")) return;
@@ -3704,7 +3724,10 @@ document.getElementById('projectToggle').addEventListener('click', () => {
     tools.hidden = !tools.hidden;
     document.getElementById('projectToggle').setAttribute('aria-expanded', String(!tools.hidden));
     document.getElementById('projectArrow').textContent = tools.hidden ? '▾' : '▴';
-    if (tools.hidden) document.getElementById('historyPanel').hidden = true;
+    if (tools.hidden) {
+            document.getElementById('historyPanel').hidden = true;
+            document.getElementById('githubPanel').hidden = true;
+        }
 });
 // Pour l'aperçu seulement : chaque balise reçoit son identifiant
 function tagForPicking(source) {
@@ -4116,6 +4139,292 @@ async function runCloudTask(task) {
 }
 // Dépôt GitHub privé où partent les projets archivés
 const ARCHIVE_REPO = 'Reactor-Projects';
+// Synchro GitHub comme Bcode : 30 s sans changement, puis au moins 2 min entre deux envois du même projet
+const GH_DELAY = 30000;
+const GH_GAP = 120000;
+const ghHashes = new WeakMap();
+const ghSync = { busy: false, pauseUntil: 0, signature: '', since: 0, conflicts: new Set() };
+// Ce que ce téléphone a déjà envoyé, projet par projet
+function ghState() {
+    return readStored('lb-gh-state', {});
+}
+function ghMark(id, changes) {
+    const state = ghState();
+    state[id] = { ...state[id], ...changes };
+    localStorage.setItem('lb-gh-state', JSON.stringify(state));
+}
+// Empreinte du nom, du dépôt et du code : si elle change, le projet est à envoyer
+function ghSignature(project, keys) {
+    let hash = ghHashes.get(keys);
+    if (hash === undefined) {
+        const code = keys['lb-reaactor-code'] || '';
+        let value = 5381;
+        for (let i = 0; i < code.length; i++) value = (Math.imul(value, 33) + code.charCodeAt(i)) | 0;
+        hash = `${code.length}.${(value >>> 0).toString(36)}`;
+        ghHashes.set(keys, hash);
+    }
+    return JSON.stringify([project.name, project.repo, hash]);
+}
+// Les projets du téléphone qui ont du code pas encore envoyé
+function ghPending() {
+    const projects = readProjects();
+    const state = ghState();
+    const list = [];
+    projects.list.forEach(project => {
+        if (project.archived) return;
+        const keys = readProjectKeys(project.id, projects.active);
+        if (!(keys['lb-reaactor-code'] || '').trim()) return;
+        const signature = ghSignature(project, keys);
+        if (!state[project.id] || state[project.id].signature !== signature) list.push({ project, keys, signature, active: project.id === projects.active });
+    });
+    return list;
+}
+async function ghConnect() {
+    const token = archiveToken();
+    // Le compte n'est demandé à GitHub qu'une fois par jeton
+    if (ghConnect.token !== token) {
+        const owner = await archiveOwner(token);
+        await archiveEnsureRepo(owner, token);
+        ghConnect.owner = owner;
+        ghConnect.token = token;
+    }
+    return { owner: ghConnect.owner, token };
+}
+// Rend null si le fichier n'existe pas encore
+async function ghReadJson(owner, token, path) {
+    const response = await archiveApi(`/repos/${owner}/${ARCHIVE_REPO}/contents/${path}`, token);
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`GitHub : lecture refusée (${response.status}).`);
+    const file = await response.json();
+    return { data: JSON.parse(decodeURIComponent(escape(atob(file.content.replace(/\s/g, ''))))), sha: file.sha };
+}
+// Ajoute une version : les anciennes ne sont jamais modifiées
+async function ghSaveVersion(owner, token, project, keys, known) {
+    const folder = `projets/${project.id}`;
+    const info = await ghReadJson(owner, token, `${folder}/info.json`);
+    const versions = info ? info.data.versions : [];
+    const numbers = [...versions.map(item => item.id), known ? known.currentVersion : '']
+        .map(id => parseInt(String(id).slice(1), 10) || 0);
+    let number = Math.max(0, ...numbers);
+    let version = '';
+    const savedAt = Date.now();
+    const body = JSON.stringify({ version: 1, id: project.id, name: project.name, repo: project.repo, icon: project.icon || '', savedAt, keys });
+
+    for (let attempt = 0; attempt < 4 && !version; attempt++) {
+        number++;
+        const name = `v${String(number).padStart(3, '0')}`;
+        const sent = await archiveWriteFile(owner, token, `${folder}/${name}.json`, body, `${project.name} ${name}`);
+        if (sent.ok) version = name;
+        // 409 ou 422 : ce numéro existe déjà, on prend le suivant
+        else if (sent.status !== 409 && sent.status !== 422) throw ghError(sent.status);
+    }
+    if (!version) throw new Error("GitHub : version non enregistrée, réessaie.");
+
+    versions.push({ id: version, createdAt: savedAt, lines: (keys['lb-reaactor-code'] || '').split('\n').length });
+    const saved = await archiveWriteFile(owner, token, `${folder}/info.json`,
+        JSON.stringify({ id: project.id, name: project.name, currentVersion: version, versions }, null, 2), `Versions : ${project.name}`, info ? info.sha : undefined);
+    if (!saved.ok) throw ghError(saved.status);
+    return version;
+}
+function ghError(status) {
+    const error = new Error(status === 403 || status === 429
+        ? "GitHub demande une pause (ou le jeton n'a pas le droit d'écrire). Nouvel essai dans 10 minutes."
+        : `GitHub : envoi refusé (${status}).`);
+    error.status = status;
+    return error;
+}
+// Une seule écriture d'index.json pour tous les projets envoyés
+async function ghSaveIndex(owner, token, entries) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const { index, sha } = await archiveReadIndex(owner, token);
+        entries.forEach(entry => {
+            const at = index.projects.findIndex(item => item.id === entry.id);
+            if (at >= 0) index.projects[at] = entry;
+            else index.projects.push(entry);
+        });
+        index.updatedAt = Date.now();
+        const response = await archiveWriteFile(owner, token, 'index.json', JSON.stringify(index, null, 2), `Index : ${entries.length} projet(s)`, sha);
+        if (response.ok) return;
+        if (response.status !== 409 && response.status !== 422) throw ghError(response.status);
+    }
+    throw new Error("GitHub : l'index change en même temps, réessaie.");
+}
+// manual : bouton « Sauvegarder », qui peut poser une question ; sinon envoi silencieux
+async function ghUpload(items, manual) {
+    if (ghSync.busy) return manual ? showMessage("⏳ Envoi GitHub déjà en cours.") : undefined;
+    ghSync.busy = true;
+    const entries = [];
+    const marks = [];
+    let skipped = 0;
+    try {
+        const { owner, token } = await ghConnect();
+        const { index } = await archiveReadIndex(owner, token);
+        try {
+            for (const item of items) {
+                const { project, keys, signature } = item;
+                const known = index.projects.find(entry => entry.id === project.id);
+                const mine = ghState()[project.id];
+                // Un autre appareil a envoyé ce projet depuis : on ne passe pas devant sans accord
+                if (known && mine && mine.version && known.currentVersion !== mine.version) {
+                    if (!manual || !confirm(`« ${project.name} » a aussi changé sur GitHub (${known.currentVersion}).\n\nEnvoyer quand même la version de ce téléphone ? L'autre reste dans « Versions ».`)) {
+                        if (!ghSync.conflicts.has(project.id)) showError(`« ${project.name} » a aussi changé sur GitHub : ouvre GitHub ▸ Versions.`);
+                        ghSync.conflicts.add(project.id);
+                        skipped++;
+                        continue;
+                    }
+                }
+                if (manual) showMessage(`🐙 Envoi ${entries.length + 1}/${items.length} : ${project.name}...`);
+                // L'historique local reste sur le téléphone : sur GitHub, les versions le remplacent
+                const data = {};
+                ['lb-reaactor-code', 'lb-preview-storage'].forEach(key => { if (keys[key]) data[key] = keys[key]; });
+                const version = await ghSaveVersion(owner, token, project, data, known);
+                entries.push({ id: project.id, name: project.name, updatedAt: Date.now(), currentVersion: version, deleted: false });
+                marks.push([project.id, { signature, version, savedAt: Date.now() }]);
+                ghSync.conflicts.delete(project.id);
+            }
+        } finally {
+            // Même après une coupure, ce qui est parti est inscrit dans l'index
+            if (entries.length) {
+                await ghSaveIndex(owner, token, entries);
+                marks.forEach(([id, mark]) => ghMark(id, mark));
+            }
+        }
+        if (entries.length) showMessage(`✅ GitHub : ${entries.length} projet(s) sauvegardé(s).`);
+        else if (manual && !skipped) showMessage("✅ GitHub : tout est déjà sauvegardé.");
+    } catch (err) {
+        ghSync.pauseUntil = Date.now() + (err.status ? 600000 : 60000);
+        showError(`GitHub : ${err.message.replace(/^GitHub : /, '')}`);
+    } finally {
+        ghSync.busy = false;
+        renderGithub();
+    }
+}
+function ghAutoOn() {
+    return localStorage.getItem('lb-gh-auto') !== '0';
+}
+async function ghAutoSync() {
+    // Jamais de demande de jeton en arrière-plan
+    if (!ghAutoOn() || ghSync.busy || openProject.busy || !navigator.onLine) return;
+    if (!localStorage.getItem('lb-archive-token') || Date.now() < ghSync.pauseUntil) return;
+    await projectStoreReady;
+
+    const state = ghState();
+    const items = ghPending().filter(item => {
+        if (ghSync.conflicts.has(item.project.id)) return false;
+        if (Date.now() - (state[item.project.id]?.savedAt || 0) < GH_GAP) return false;
+        if (!item.active) return true;
+        // Le projet ouvert attend 30 secondes sans changement
+        if (ghSync.signature !== item.signature) {
+            ghSync.signature = item.signature;
+            ghSync.since = Date.now();
+        }
+        return Date.now() - ghSync.since >= GH_DELAY;
+    });
+    if (items.length) await ghUpload(items, false);
+}
+async function ghBackupNow() {
+    await projectStoreReady;
+    ghSync.pauseUntil = 0;
+    const items = ghPending();
+    if (!items.length && localStorage.getItem('lb-archive-token')) return showMessage("✅ GitHub : tout est déjà sauvegardé.");
+    await ghUpload(items, true);
+}
+// Ajoute avec ☁️ les projets présents sur GitHub mais pas sur ce téléphone (chargés quand on les touche)
+async function ghFetchList() {
+    try {
+        showMessage("📥 Lecture de GitHub...");
+        const { owner, token } = await ghConnect();
+        const { index } = await archiveReadIndex(owner, token);
+        await projectStoreReady;
+        const projects = readProjects();
+        const state = ghState();
+        let missing = index.projects.filter(entry => !entry.deleted && !projects.list.some(project => project.id === entry.id));
+        const removed = missing.filter(entry => state[entry.id]?.removed);
+        if (removed.length && !confirm(`Récupérer aussi les ${removed.length} projet(s) supprimé(s) de ce téléphone ?`)) {
+            missing = missing.filter(entry => !removed.includes(entry));
+        }
+        missing.forEach(entry => {
+            projects.list.push({ id: entry.id, name: String(entry.name), repo: '', icon: '', archived: true, version: entry.currentVersion });
+            ghMark(entry.id, { removed: false });
+        });
+        saveProjects(projects);
+        renderProjects();
+        showMessage(missing.length ? `✅ ${missing.length} projet(s) ajouté(s) avec ☁️ : touche-les dans la liste.` : "✅ Tous les projets de GitHub sont déjà dans la liste.");
+    } catch (err) {
+        showError(err.message);
+    }
+}
+// Liste les versions GitHub du projet ouvert, la plus récente en haut
+async function ghShowVersions(box) {
+    box.textContent = "Lecture des versions...";
+    try {
+        const { owner, token } = await ghConnect();
+        const project = getActiveProject(readProjects());
+        const info = await ghReadJson(owner, token, `projets/${project.id}/info.json`);
+        box.textContent = info ? '' : "Aucune version pour ce projet : touche « Sauvegarder ».";
+        if (!info) return;
+        info.data.versions.slice().reverse().forEach(item => {
+            const button = document.createElement('button');
+            const date = new Date(item.createdAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+            button.textContent = `${item.id} — ${date} — ${item.lines} lignes`;
+            button.addEventListener('click', () => ghRestoreVersion(project.id, item.id));
+            box.append(button);
+        });
+    } catch (err) {
+        box.textContent = err.message;
+    }
+}
+async function ghRestoreVersion(id, version) {
+    if (domElements.deployBtn.disabled) return showError("Attends la fin du déploiement.");
+    if (!confirm(`Revenir à la version ${version} ? Le code actuel reste dans l'historique.`)) return;
+    try {
+        const { owner, token } = await ghConnect();
+        const data = JSON.parse(await archiveReadFile(owner, token, `projets/${id}/${version}.json`));
+        if (readProjects().active !== id) return;
+        const code = data.keys?.['lb-reaactor-code'];
+        if (!code) throw new Error("Version vide.");
+        // Les données saisies dans l'aperçu restent celles d'aujourd'hui
+        const keys = { 'lb-reaactor-code': code };
+        const stored = localStorage.getItem('lb-preview-storage');
+        if (stored) keys['lb-preview-storage'] = stored;
+        replaceActiveProject(keys);
+        // La version reprise redevient la plus récente au prochain envoi
+        const { index } = await archiveReadIndex(owner, token);
+        const entry = index.projects.find(item => item.id === id);
+        if (entry) ghMark(id, { version: entry.currentVersion, signature: '' });
+        ghSync.conflicts.delete(id);
+        await showProject();
+        showMessage(`✅ Version ${version} reprise.`);
+    } catch (err) {
+        showError(err.message);
+    }
+}
+function renderGithub() {
+    const panel = document.getElementById('githubPanel');
+    if (panel.hidden) return;
+    panel.textContent = '';
+    const pending = ghPending().length;
+    const status = document.createElement('p');
+    status.textContent = !localStorage.getItem('lb-archive-token') ? "Pas encore connecté : touche « Sauvegarder »."
+        : pending ? `🟠 ${pending} projet(s) à sauvegarder` : "🟢 Tout est sauvegardé";
+    const versions = document.createElement('div');
+    versions.className = 'gh-versions';
+    const add = (label, action) => {
+        const button = document.createElement('button');
+        button.textContent = label;
+        button.addEventListener('click', () => action(button));
+        panel.append(button);
+    };
+    panel.append(status);
+    add("💾 Sauvegarder maintenant", ghBackupNow);
+    add(ghAutoOn() ? "🔁 Auto (30 s) : activé" : "⏸️ Auto (30 s) : désactivé", () => {
+        localStorage.setItem('lb-gh-auto', ghAutoOn() ? '0' : '1');
+        renderGithub();
+    });
+    add("🕘 Versions de ce projet", () => ghShowVersions(versions));
+    add("📥 Récupérer mes projets", ghFetchList);
+    panel.append(versions);
+}
 // Le jeton reste dans ce navigateur, jamais dans le code
 function archiveToken() {
     let token = localStorage.getItem('lb-archive-token') || '';
@@ -4210,6 +4519,7 @@ async function archiveSaveIndex(owner, token, project, version) {
 // Envoie le projet ouvert dans le dépôt, puis le retire du téléphone
 async function archiveProject() {
     if (domElements.deployBtn.disabled) return showError("Attends la fin du déploiement.");
+    if (ghSync.busy) return showError("Envoi GitHub en cours : réessaie dans un instant.");
     await projectStoreReady;
     const projects = readProjects();
     const project = getActiveProject(projects);
@@ -4221,18 +4531,12 @@ async function archiveProject() {
     button.disabled = true;
     try {
         showMessage("📦 Archivage en cours...");
-        const token = archiveToken();
-        const owner = await archiveOwner(token);
-        await archiveEnsureRepo(owner, token);
-
+        const { owner, token } = await ghConnect();
         const { index } = await archiveReadIndex(owner, token);
         const known = index.projects.find(item => item.id === project.id);
-        const number = (known ? parseInt(String(known.currentVersion).slice(1), 10) || 0 : 0) + 1;
-        const version = `v${String(number).padStart(3, '0')}`;
-        const archive = { version: 1, id: project.id, name: project.name, repo: project.repo, icon: project.icon || '', archivedAt: Date.now(), keys };
-        const sent = await archiveWriteFile(owner, token, `projets/${project.id}/${version}.json`, JSON.stringify(archive), `${project.name} ${version}`);
-        if (!sent.ok) throw new Error(`GitHub : archive non enregistrée (${sent.status}).`);
-        await archiveSaveIndex(owner, token, project, version);
+        const version = await ghSaveVersion(owner, token, project, keys, known);
+        await ghSaveIndex(owner, token, [{ id: project.id, name: project.name, updatedAt: Date.now(), currentVersion: version, deleted: false }]);
+        ghMark(project.id, { version, signature: ghSignature(project, keys), savedAt: Date.now() });
 
         // Sur GitHub : le projet quitte le téléphone et laisse sa place dans la liste
         const fresh = readProjects();
@@ -4286,6 +4590,7 @@ async function unarchiveProject(id) {
         });
         if (!(keys['lb-reaactor-code'] || '').trim()) throw new Error("Archive vide : rien à rouvrir.");
         await projPut(id, keys);
+        ghMark(id, { version, signature: ghSignature({ name: project.name, repo: String(data.repo || '') }, keys) });
         loaded = {
             repo: String(data.repo || ''),
             icon: String(data.icon || '').startsWith('data:image/') ? data.icon : ''
@@ -4365,6 +4670,7 @@ const HELP_ITEMS = [
     ['#historyBtn', "Anciennes versions du code"],
     ['#cloudKeyBtn', "Saisit la clé de sauvegarde"],
     ['#archiveBtn', "Archive le projet sur GitHub (Reactor-Projects) : il quitte le téléphone"],
+    ['#githubBtn', "Synchro GitHub : sauvegarde, versions, récupération"],
     "Code",
     ['#fontDownBtn', "Réduit la police du code"],
     ['#fontUpBtn', "Agrandit la police du code"],
