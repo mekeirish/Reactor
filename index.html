@@ -3260,6 +3260,96 @@ function readStored(key, fallback) {
         return fallback;
     }
 }
+// Comme Bcode : les projets sont rangés dans IndexedDB (grande base du téléphone), avec une copie en mémoire
+const projCache = new Map();
+const iconCache = new Map();
+// Icônes déjà confirmées dans la base : elles peuvent quitter la petite mémoire
+const iconSaved = new Map();
+function idbOpen() {
+    if (!idbOpen.promise) idbOpen.promise = new Promise((resolve, reject) => {
+        if (!window.indexedDB) return reject(new Error('IndexedDB indisponible'));
+        const request = indexedDB.open('reactor-db', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('kv');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    return idbOpen.promise;
+}
+// Écrit une valeur (ou la retire si elle est absente) ; la promesse se termine quand c'est enregistré
+async function idbWrite(key, value) {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction('kv', 'readwrite');
+        const store = transaction.objectStore('kv');
+        if (value === undefined) store.delete(key);
+        else store.put(value, key);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Écriture refusée."));
+    });
+}
+// Au démarrage : charge la base, puis y transfère les projets encore dans l'ancienne mémoire
+async function loadProjectStore() {
+    try {
+        const db = await idbOpen();
+        await new Promise((resolve, reject) => {
+            const request = db.transaction('kv').objectStore('kv').openCursor();
+            request.onsuccess = () => {
+                const cursor = request.result;
+                if (!cursor) return resolve();
+                const id = String(cursor.key).slice(2);
+                if (String(cursor.key).startsWith('p:')) projCache.set(id, cursor.value);
+                if (String(cursor.key).startsWith('i:')) {
+                    iconCache.set(id, cursor.value);
+                    iconSaved.set(id, cursor.value);
+                }
+                cursor.continue();
+            };
+            request.onerror = () => reject(request.error);
+        });
+        // Demande au navigateur de ne jamais effacer la base de lui-même
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+        const old = Object.keys(localStorage).filter(key => key.startsWith('lb-project:'));
+        for (const key of old) {
+            const data = readStored(key, null);
+            if (data) await projPut(key.slice('lb-project:'.length), data);
+        }
+        // Les icônes quittent aussi la liste des projets
+        const projects = readProjects();
+        if (projects) saveProjects(projects);
+    } catch (err) {
+        console.warn(err);
+    }
+}
+// Une entrée restée dans l'ancienne mémoire est la plus récente
+function projGet(id) {
+    return readStored(`lb-project:${id}`, null) || projCache.get(id) || null;
+}
+async function projPut(id, data) {
+    try {
+        await idbWrite(`p:${id}`, data);
+        projCache.set(id, data);
+        localStorage.removeItem(`lb-project:${id}`);
+    } catch (err) {
+        // Base indisponible (navigation privée) : ancienne mémoire, limitée
+        console.warn(err);
+        try {
+            localStorage.setItem(`lb-project:${id}`, JSON.stringify(data));
+        } catch (full) {
+            throw new Error("Stockage du téléphone plein : le projet n'a pas pu être rangé.");
+        }
+    }
+}
+async function projDrop(id) {
+    projCache.delete(id);
+    localStorage.removeItem(`lb-project:${id}`);
+    await idbWrite(`p:${id}`).catch(err => console.warn(err));
+}
+function iconDrop(id) {
+    iconCache.delete(id);
+    iconSaved.delete(id);
+    idbWrite(`i:${id}`).catch(err => console.warn(err));
+}
 function saveHistory(list) {
     while (list.length > HISTORY_LIMIT || (list.length > 2 && JSON.stringify(list).length > HISTORY_MAX_CHARS)) {
         list.shift();
@@ -3336,10 +3426,29 @@ async function restoreVersion(entry) {
     await copyTextToClipboard(feedback, "🕘 Version rétablie : un message est copié, colle-le à l'IA.");
 }
 function readProjects() {
-    return readStored('lb-projects', null);
+    const projects = readStored('lb-projects', null);
+    if (projects) projects.list.forEach(project => {
+        if (!project.icon && iconCache.has(project.id)) project.icon = iconCache.get(project.id);
+    });
+    return projects;
 }
+// La petite mémoire ne garde que les noms : les icônes vont dans la base
 function saveProjects(projects) {
-    localStorage.setItem('lb-projects', JSON.stringify(projects));
+    const list = projects.list.map(project => {
+        const icon = project.icon;
+        if (!icon) return project;
+        if (iconSaved.get(project.id) === icon) return { ...project, icon: '' };
+        if (iconCache.get(project.id) !== icon) {
+            iconCache.set(project.id, icon);
+            idbWrite(`i:${project.id}`, icon).then(() => {
+                if (iconCache.get(project.id) !== icon) return;
+                iconSaved.set(project.id, icon);
+                saveProjects(readProjects());
+            }).catch(err => console.warn(err));
+        }
+        return project;
+    });
+    localStorage.setItem('lb-projects', JSON.stringify({ ...projects, list }));
 }
 function getActiveProject(projects) {
     return projects.list.find(p => p.id === projects.active);
@@ -3347,38 +3456,45 @@ function getActiveProject(projects) {
 function updateActiveProject(changes) {
     const projects = readProjects();
     Object.assign(getActiveProject(projects), changes);
+    if (changes.icon === '') iconDrop(projects.active);
     try {
         saveProjects(projects);
     } catch (err) {
         showError("Stockage plein : réglage du projet non gardé.");
     }
 }
-// Range le projet ouvert, en raccourcissant son historique si la place manque
-function stashProject(id) {
+// Range le projet ouvert dans la base, avec tout son historique
+async function stashProject(id) {
     const data = {};
     PROJECT_KEYS.forEach(key => {
         const value = localStorage.getItem(key);
         if (value !== null) data[key] = value;
     });
-    const history = readStored('lb-history', []);
-
-    while (true) {
-        try {
-            localStorage.setItem(`lb-project:${id}`, JSON.stringify(data));
-            return;
-        } catch (err) {
-            if (!history.length) throw new Error("Stockage du navigateur plein : supprime un projet.");
-            history.shift();
-            data['lb-history'] = JSON.stringify(history);
-        }
-    }
+    // Un projet qui n'a pas pu être chargé n'écrase jamais sa version rangée
+    if (!('lb-reaactor-code' in data) && projGet(id)) return;
+    await projPut(id, data);
 }
-function restoreProject(id) {
-    const data = readStored(`lb-project:${id}`, null);
+async function restoreProject(id) {
+    const data = projGet(id);
     if (!data) return;
     PROJECT_KEYS.forEach(key => localStorage.removeItem(key));
-    Object.entries(data).forEach(([key, value]) => localStorage.setItem(key, value));
-    localStorage.removeItem(`lb-project:${id}`);
+    try {
+        // Le code d'abord ; il reste rangé tant que tout n'est pas recopié
+        PROJECT_KEYS.filter(key => key !== 'lb-history' && key in data)
+            .forEach(key => localStorage.setItem(key, data[key]));
+    } catch (err) {
+        return showError("La mémoire partagée de mekeirish.github.io est pleine : le projet reste rangé, libère de la place puis recharge.");
+    }
+    const history = JSON.parse(data['lb-history'] || '[]');
+    while (history.length) {
+        try {
+            localStorage.setItem('lb-history', JSON.stringify(history));
+            break;
+        } catch (err) {
+            history.shift();
+        }
+    }
+    await projDrop(id);
 }
 function renderProjects() {
     const projects = readProjects();
@@ -3446,23 +3562,34 @@ async function openProject(id) {
         }
         return openProject(id);
     }
+    // Un seul changement de projet à la fois
+    if (openProject.busy) return renderProjects();
+    openProject.busy = true;
     const oldId = projects.active;
     try {
+        await projectStoreReady;
         if (domElements.deployBtn.disabled) throw new Error("Attends la fin du déploiement.");
-        stashProject(oldId);
+        // L'ancien aperçu s'arrête avant le rangement : il n'écrit plus rien
+        domElements.previewArea.textContent = 'Aperçu';
+        await stashProject(oldId);
         projects.active = id;
         try {
             saveProjects(projects);
         } catch (err) {
-            localStorage.removeItem(`lb-project:${oldId}`);
+            await projDrop(oldId);
             throw err;
         }
     } catch (err) {
+        openProject.busy = false;
         renderProjects();
         return showError(err.message);
     }
     PROJECT_KEYS.forEach(key => localStorage.removeItem(key));
-    restoreProject(id);
+    try {
+        await restoreProject(id);
+    } finally {
+        openProject.busy = false;
+    }
     await showProject();
 }
 async function createProject() {
@@ -3493,6 +3620,10 @@ async function deleteProject() {
     const project = getActiveProject(projects);
     if (!confirm(`Supprimer « ${project.name} » : son code, son historique et ses données d'aperçu ? C'est définitif. Le dépôt GitHub n'est pas touché.`)) return;
 
+    domElements.previewArea.textContent = 'Aperçu';
+    await projectStoreReady;
+    await projDrop(project.id);
+    iconDrop(project.id);
     projects.list = projects.list.filter(p => p.id !== project.id);
     // Un projet archivé (☁️) n'est pas sur le téléphone : on ouvre le premier qui y est
     let next = projects.list.find(p => !p.archived);
@@ -3503,7 +3634,7 @@ async function deleteProject() {
     projects.active = next.id;
     saveProjects(projects);
     PROJECT_KEYS.forEach(key => localStorage.removeItem(key));
-    restoreProject(projects.active);
+    await restoreProject(projects.active);
     await showProject();
 }
 async function saveProjectIcon() {
@@ -3530,16 +3661,18 @@ async function saveProjectIcon() {
     };
     image.src = url;
 }
-function initProjects() {
+async function initProjects() {
     // Premier lancement : le code actuel devient le « Projet 1 »
     if (!readProjects()) {
         saveProjects({ active: 'p1', list: [{ id: 'p1', name: "Projet 1", repo: '', icon: '' }] });
     }
+    renderProjects();
+    await projectStoreReady;
     // Répare un changement de projet interrompu
-    restoreProject(readProjects().active);
+    await restoreProject(readProjects().active);
     domElements.reactCode.value = localStorage.getItem('lb-reaactor-code') || '';
     renderProjects();
-    applyProjectMeta();
+    await applyProjectMeta();
 }
 document.getElementById('projectSelect').addEventListener('change', e => openProject(e.target.value));
 document.getElementById('newProjectBtn').addEventListener('click', createProject);
@@ -3552,6 +3685,8 @@ document.getElementById('historyBtn').addEventListener('click', () => {
 });
 domElements.repoInput.addEventListener('input', () => updateActiveProject({ repo: domElements.repoInput.value.trim() }));
 domElements.iconInput.addEventListener('change', saveProjectIcon);
+// Se termine quand la base est chargée
+const projectStoreReady = loadProjectStore();
 initProjects();
 document.getElementById('archiveBtn').addEventListener('click', archiveProject);
 document.getElementById('clearCodeBtn').addEventListener('click', async () => {
@@ -3861,7 +3996,7 @@ function buildBackup(project, keys) {
     }
 }
 function readProjectKeys(id, activeId) {
-    if (id !== activeId) return readStored(`lb-project:${id}`, {});
+    if (id !== activeId) return projGet(id) || {};
     const keys = {};
     PROJECT_KEYS.forEach(key => {
         const value = localStorage.getItem(key);
@@ -3870,6 +4005,7 @@ function readProjectKeys(id, activeId) {
     return keys;
 }
 async function backupProjects() {
+    await projectStoreReady;
     const projects = readProjects();
     // Tout est lu avant l'envoi ; un projet vide n'écrase jamais une sauvegarde
     const items = projects.list
@@ -3918,6 +4054,7 @@ async function restoreProjects() {
         downloads.push({ id: item.id, ...saved });
     }
 
+    await projectStoreReady;
     const projects = readProjects();
     let restored = 0;
     let kept = 0;
@@ -3946,7 +4083,7 @@ async function restoreProjects() {
             kept++;
             continue;
         } else {
-            localStorage.setItem(`lb-project:${id}`, JSON.stringify(keys));
+            await projPut(id, keys);
         }
 
         const meta = {
@@ -4073,6 +4210,7 @@ async function archiveSaveIndex(owner, token, project, version) {
 // Envoie le projet ouvert dans le dépôt, puis le retire du téléphone
 async function archiveProject() {
     if (domElements.deployBtn.disabled) return showError("Attends la fin du déploiement.");
+    await projectStoreReady;
     const projects = readProjects();
     const project = getActiveProject(projects);
     const keys = readProjectKeys(project.id, projects.active);
@@ -4106,9 +4244,11 @@ async function archiveProject() {
         }
         fresh.active = next.id;
         PROJECT_KEYS.forEach(key => localStorage.removeItem(key));
-        localStorage.removeItem(`lb-project:${project.id}`);
+        domElements.previewArea.textContent = 'Aperçu';
+        await projDrop(project.id);
+        iconDrop(project.id);
         saveProjects(fresh);
-        restoreProject(next.id);
+        await restoreProject(next.id);
         await showProject();
         showMessage(`✅ « ${project.name} » archivé (${version}) : touche-le dans la liste pour le rouvrir.`);
     } catch (err) {
@@ -4118,12 +4258,13 @@ async function archiveProject() {
 }
 // Rapatrie un projet archivé sur le téléphone, prêt à être ouvert
 async function unarchiveProject(id) {
+    await projectStoreReady;
     const projects = readProjects();
     const project = projects.list.find(item => item.id === id);
     let loaded = null;
 
     // Une sauvegarde en ligne a déjà remis ses données sur le téléphone : rien à télécharger
-    if (!localStorage.getItem(`lb-project:${id}`)) {
+    if (!projGet(id)) {
         showMessage(`📥 Récupération de « ${project.name} »...`);
         const token = archiveToken();
         const owner = await archiveOwner(token);
@@ -4144,11 +4285,7 @@ async function unarchiveProject(id) {
             if (typeof data.keys?.[key] === 'string') keys[key] = data.keys[key];
         });
         if (!(keys['lb-reaactor-code'] || '').trim()) throw new Error("Archive vide : rien à rouvrir.");
-        try {
-            localStorage.setItem(`lb-project:${id}`, JSON.stringify(keys));
-        } catch (err) {
-            throw new Error("Stockage du téléphone plein : archive un autre projet, puis réessaie.");
-        }
+        await projPut(id, keys);
         loaded = {
             repo: String(data.repo || ''),
             icon: String(data.icon || '').startsWith('data:image/') ? data.icon : ''
@@ -4159,7 +4296,7 @@ async function unarchiveProject(id) {
     try {
         saveProjects(projects);
     } catch (err) {
-        if (loaded) localStorage.removeItem(`lb-project:${id}`);
+        if (loaded) await projDrop(id);
         throw new Error("Stockage du téléphone plein : archive un autre projet, puis réessaie.");
     }
 }
