@@ -897,6 +897,66 @@ body.dark { --t-bleu: #8fb3d9; --t-vert: #93c4a4; --t-ambre: #d4ba87; --t-rouge:
 <input type="password" id="githubToken" placeholder="ghp_...">
 
 <script>
+// Dans ce script, « localStorage » passe par ici : les données du projet ouvert vont dans IndexedDB
+// (la grande base du téléphone). Le reste va dans le vrai localStorage, limité à environ 5 Mo
+// partagés entre toutes les applis de mekeirish.github.io.
+const localStorage = (function createStorage() {
+    const real = window.localStorage;
+    // Les mêmes noms que PROJECT_KEYS, qui n'existe pas encore à cet endroit
+    const heavyKeys = ['lb-reaactor-code', 'lb-reactor-previous', 'lb-reactor-redo', 'lb-preview-storage', 'lb-history'];
+    const data = new Map();
+    let pending = Promise.resolve();
+
+    function save(key, value) {
+        const write = idbWrite(`w:${key}`, value).then(() => {
+            real.removeItem(key);
+        }).catch(err => {
+            // Base indisponible (navigation privée) : vrai localStorage, limité
+            console.warn(err);
+            if (value !== undefined) real.setItem(key, value);
+        });
+        pending = Promise.all([pending.catch(() => {}), write]);
+    }
+    return {
+        getItem(key) {
+            if (!heavyKeys.includes(key)) return real.getItem(key);
+            return data.has(key) ? data.get(key) : null;
+        },
+        setItem(key, value) {
+            if (!heavyKeys.includes(key)) return real.setItem(key, value);
+            data.set(key, String(value));
+            save(key, String(value));
+        },
+        removeItem(key) {
+            real.removeItem(key);
+            if (!heavyKeys.includes(key)) return;
+            data.delete(key);
+            save(key);
+        },
+        // Valeur lue dans la base au démarrage
+        load(key, value) {
+            data.set(key, value);
+        },
+        // Se termine quand tout est enregistré ; échoue si la dernière écriture a échoué
+        flush() {
+            return pending;
+        },
+        // Au démarrage : transfère ce qui est encore dans le vrai localStorage, puis le libère
+        async adopt() {
+            for (const key of heavyKeys) {
+                const old = real.getItem(key);
+                if (old === null) continue;
+                data.set(key, old);
+                try {
+                    await idbWrite(`w:${key}`, old);
+                    real.removeItem(key);
+                } catch (err) {
+                    console.warn(err);
+                }
+            }
+        }
+    };
+})();
     const domElements = {
         toggleDark: document.getElementById('darkModeToggle'),
         reactCode: document.getElementById('reactCode'),
@@ -3308,6 +3368,7 @@ async function loadProjectStore() {
                 const cursor = request.result;
                 if (!cursor) return resolve();
                 const id = String(cursor.key).slice(2);
+                if (String(cursor.key).startsWith('w:')) localStorage.load(id, cursor.value);
                 if (String(cursor.key).startsWith('p:')) projCache.set(id, cursor.value);
                 if (String(cursor.key).startsWith('i:')) {
                     iconCache.set(id, cursor.value);
@@ -3320,7 +3381,12 @@ async function loadProjectStore() {
         // Demande au navigateur de ne jamais effacer la base de lui-même
         if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-        const old = Object.keys(localStorage).filter(key => key.startsWith('lb-project:'));
+        // Libère la place avant d'écrire dans la petite mémoire
+        await localStorage.adopt();
+        // Ancienne signature de sauvegarde auto : elle contenait tout le code
+        if ((localStorage.getItem('lb-auto-saved') || '').length > 100) localStorage.removeItem('lb-auto-saved');
+
+        const old = Object.keys(window.localStorage).filter(key => key.startsWith('lb-project:'));
         for (const key of old) {
             const data = readStored(key, null);
             if (data) await projPut(key.slice('lb-project:'.length), data);
@@ -3330,6 +3396,7 @@ async function loadProjectStore() {
         if (projects) saveProjects(projects);
     } catch (err) {
         console.warn(err);
+        await localStorage.adopt();
     }
 }
 // Une entrée restée dans l'ancienne mémoire est la plus récente
@@ -3505,6 +3572,8 @@ async function restoreProject(id) {
             history.shift();
         }
     }
+    // Retiré de son rangement seulement une fois recopié pour de bon
+    await localStorage.flush();
     await projDrop(id);
 }
 function renderProjects() {
@@ -4615,7 +4684,7 @@ async function autoBackup() {
     const project = getActiveProject(projects);
     const code = domElements.reactCode.value;
     if (!code.trim()) return;
-    const signature = JSON.stringify([project.id, project.name, project.repo, code]);
+    const signature = codeFingerprint(JSON.stringify([project.id, project.name, project.repo, code]));
     if (signature === localStorage.getItem('lb-auto-saved')) return;
 
     // Chaque nouveau changement relance le délai
