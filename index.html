@@ -3,40 +3,40 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
-    <title>Reactor</title>
+    <title>LB Reactor · Édition Équilibrée</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease; }
         
         :root {
-            --bg: #e0e5ec;
-            --card: #e0e5ec;
-            --text: #2d3748;
-            --text-light: #718096;
+            --bg: #e6eaf1;
+            --card: #f1f4f9;
+            --text: #1f2937;
+            --text-light: #55617a;
             --accent: #3182ce;
-            --btn-bg: #e0e5ec;
+            --btn-bg: #ffffff;
             --btn-text: #2d3748;
-            --code-bg: #f0f4f8;
+            --code-bg: #fbfcfe;
             --border-light: rgba(255,255,255,0.7);
-            --border-dark: rgba(163,177,198,0.5);
-            --modal-bg: rgba(224, 229, 236, 0.85);
+            --border-dark: rgba(100,116,145,0.32);
+            --modal-bg: rgba(241, 244, 249, 0.96);
             --modal-backdrop: rgba(0,0,0,0.4);
             --border-solid: 1px solid rgba(255,255,255,0.2);
         }
         
         body.dark {
-            --bg: #13161c;
-            --card: #161921;
-            --text: #e2e8f0;
-            --text-light: #94a3b8;
+            --bg: #0f1218;
+            --card: #151921;
+            --text: #e6ebf3;
+            --text-light: #9ba8bc;
             --accent: #0ea5e9;
-            --btn-bg: #1a1e27;
+            --btn-bg: #1f2530;
             --btn-text: #f8fafc;
-            --code-bg: #0b0d12;
-            --border-light: rgba(255,255,255,0.04);
-            --border-dark: rgba(0,0,0,0.8);
-            --modal-bg: rgba(22, 25, 33, 0.85);
+            --code-bg: #0b0e14;
+            --border-light: rgba(255,255,255,0.18);
+            --border-dark: rgba(255,255,255,0.1);
+            --modal-bg: rgba(21, 25, 33, 0.96);
             --modal-backdrop: rgba(0,0,0,0.8);
             --border-solid: 1px solid rgba(255,255,255,0.02);
         }
@@ -502,7 +502,6 @@ body.dark .code-editor { --c-kw: #c792ea; --c-str: #a5d6a7; --c-num: #ffb86c; --
     .card h1 { font-size: 1.15rem; }
     .card #projectArrow { display: none; }
 }
-.card #projectTools:not([hidden]) { grid-template-columns: repeat(6, 1fr); }
 .card .pick-bar .square-btn { width: var(--btn-h); flex-shrink: 0; padding: 0; }
 /* « Désigner » reste entier, « Copier » prend la place restante */
 .card .pick-bar #pickBtn { flex: 1 0 auto; padding: 0 12px; }
@@ -607,37 +606,79 @@ body.dark { --t-bleu: #8fb3d9; --t-vert: #93c4a4; --t-ambre: #d4ba87; --t-rouge:
 .card .code-tools .code-font { font-size: 0.85rem; }
 .card .code-tools .dot-button svg { width: 18px; height: 18px; }
 .card .code-tools #clearCodeBtn { margin-left: auto; }
+/* Petit titre sous l'icône, seulement pour les boutons dont on oublie le rôle */
+.btn-title { font-size: 0.7rem; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+.card .square-btn.has-title { flex-direction: column; gap: 4px; height: 58px; padding: 0 2px; }
+.card .toggle-icon.has-title { color: var(--text-light); }
+.card .toggle-icon.has-title[aria-pressed="true"] { color: var(--t-vert); }
+
+/* Projet : son nom sur toute la largeur, puis quatre cases égales */
+.card .project-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--btn-gap); }
+.card .project-bar #projectToggle { grid-column: 1 / -1; order: -1; justify-content: space-between; padding: 0 16px; font-size: 0.95rem; }
+.card .project-bar .square-btn.has-title { height: 58px; }
+.card .project-bar .has-title svg.bullet { height: 24px; }
+
+/* Outils du projet : la liste avec + ✎ et corbeille, puis les trois outils titrés */
+.card #projectTools:not([hidden]) { display: flex; flex-wrap: wrap; gap: var(--btn-gap); }
+.card #projectTools select { flex: 1 1 calc(100% - 3 * (var(--btn-h) + var(--btn-gap))); width: 0; padding: 0 12px; font-size: 0.9rem; }
+.card #projectTools .square-btn { flex: none; width: var(--btn-h); }
+.card #projectTools .square-btn.has-title { flex: 1 1 28%; height: 58px; }
+.card #archiveBtn {
+    color: var(--t-violet);
+    background: color-mix(in srgb, var(--t-violet) 11%, var(--btn-bg));
+    border-color: color-mix(in srgb, var(--t-violet) 32%, transparent);
+}
+
+/* Barre principale : Annuler et Reprendre sont plus étroits que les trois actions titrées */
+.card .ai-bar.main-bar { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr) 44px minmax(0, 1fr); }
+.card .main-bar .square-btn.ai-btn { height: 58px; }
+.card .main-bar .square-btn svg { width: 24px; height: 24px; }
+
+/* Titres des boutons de l'aperçu et de la publication */
+.card .pick-bar .square-btn.has-title, .card .token-paste-btn.has-title { flex-direction: column; gap: 2px; width: 72px; height: var(--btn-h); padding: 0; }
+.card .pick-bar .has-title svg, .card .token-paste-btn.has-title svg { width: 18px; height: 18px; }
+#advancedPanel > summary { gap: 8px; height: 40px; }
+#advancedPanel > summary .btn-title { font-size: 0.8rem; }
+/* La fenêtre d'aide a déjà ses explications */
+.help-icon .btn-title { display: none; }
+/* Confort sur téléphone */
+@media (max-width: 640px) {
+    /* L'écran entier sert : plus de cadre autour de la carte */
+    body { padding: 0; background: var(--card); }
+    .card { padding: 12px 12px 16px; border: none; border-radius: 0; gap: 14px; }
+    .card .action-bar, .card .files-tools, .card .repo-line, .card .button-bar { margin-top: 0; }
+    .card .preview:empty, .card #finalLinkContainer:empty { display: none; }
+
+    /* La barre principale reste sous le pouce quand on descend vers l'aperçu */
+    .card > .react-blocks { display: contents; }
+    .card .ai-bar.main-bar { margin: -6px -12px; padding: 6px 12px; background: var(--card); }
+
+    /* Textes et champs lisibles sans plisser les yeux */
+    .card .file-header, .card label { font-size: 0.78rem; letter-spacing: 0.02em; text-transform: none; }
+    .card .repo-field { display: flex; flex-direction: column; gap: 6px; }
+    .card .repo-line input { font-size: 1rem; }
+    .card textarea:focus, .card input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+    .card .files-tools .dot-button { font-size: 0.78rem; }
+    #reactIndexPanel > summary { padding: 12px 4px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+
+    /* Un long message d'erreur défile au lieu de cacher l'écran */
+    .card .status-wrapper { align-items: flex-end; }
+    .card .status-wrapper #status { max-height: 30vh; padding: 13px 14px; overflow: auto; overflow-wrap: anywhere; line-height: 1.35; box-shadow: 0 4px 16px rgba(0,0,0,0.28); }
+}
+@media (max-width: 640px) and (min-height: 480px) {
+    .card .ai-bar.main-bar { position: sticky; top: 0; z-index: 25; }
+}
+@media (max-width: 359px) {
+    .btn-title { font-size: 0.65rem; }
+    .card .ai-bar.main-bar { grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr) 40px minmax(0, 1fr); }
+    .card #projectArrow { display: inline; }
+}
     </style>
     <link rel="manifest" href="./manifest.json">
-    <meta name="theme-color" content="#030917">
+    <meta name="theme-color" content="#4b6cb7">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="apple-touch-icon" href="icon.png">
-<meta property="og:title" content="Reactor">
-<meta name="twitter:title" content="Reactor">
-<meta name="application-name" content="Reactor">
-<meta name="apple-mobile-web-app-title" content="Reactor">
-<meta name="description" content="React ai dev tool">
-<meta property="og:description" content="React ai dev tool">
-<meta name="twitter:description" content="React ai dev tool">
-<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="./icon.png">
-<meta property="og:image" content="https://mekeirish.github.io/Reactor/icon.png">
-<meta name="twitter:image" content="https://mekeirish.github.io/Reactor/icon.png">
-<meta name="twitter:card" content="summary">
-<meta property="og:url" content="https://mekeirish.github.io/Reactor/">
-<link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./splash-1320x2868.png">
-<link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./splash-1206x2622.png">
-<link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./splash-1290x2796.png">
-<link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./splash-1179x2556.png">
-<link rel="apple-touch-startup-image" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./splash-1284x2778.png">
-<link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./splash-1170x2532.png">
-<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./splash-1242x2688.png">
-<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="./splash-828x1792.png">
-<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./splash-1125x2436.png">
-<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="./splash-1242x2208.png">
-<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="./splash-750x1334.png">
-<link rel="apple-touch-startup-image" media="(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="./splash-640x1136.png">
 </head>
 <body>
 <div class="card">
@@ -3170,6 +3211,35 @@ setButtonContent(document.getElementById('deployBtn'), 'deploy', "Deploy");
         longPressed = false;
     });
 })();
+// Boutons dont on oublie le rôle ; pour en titrer un autre, ajoute une ligne
+const BUTTON_TITLES = {
+    '#toggleSigBtn': "Signature",
+    '#colorToggleBtn': "Couleurs",
+    '#fullToggleBtn': "Plein écran",
+    '#autoSaveBtn': "Sauv. auto",
+    '#promptBtn': "Protocole",
+    '#firstCodeBtn': "1er code",
+    '#backupBtn': "Sauver",
+    '#restoreBtn': "Restaurer",
+    '#historyBtn': "Historique",
+    '#cloudKeyBtn': "Clé cloud",
+    '#archiveBtn': "Archiver",
+    '#slicerBtn': "Découpeur",
+    '#pasteApplyBtn': "Appliquer",
+    '#runPreviewBtn': "Tester",
+    '#multiPickBtn': "Plusieurs",
+    '#tokenPasteBtn': "Token",
+    '#advancedPanel > summary': "Plus d'outils"
+};
+Object.entries(BUTTON_TITLES).forEach(([selector, text]) => {
+    const button = document.querySelector(selector);
+    if (!button) return;
+    const title = document.createElement('span');
+    title.className = 'btn-title';
+    title.textContent = text;
+    button.append(title);
+    button.classList.add('has-title');
+});
 // La balle de « 1er code » se colore dès qu'un code est chargé
 (function initBullet() {
     const button = document.getElementById('firstCodeBtn');
@@ -3424,10 +3494,13 @@ async function deleteProject() {
     if (!confirm(`Supprimer « ${project.name} » : son code, son historique et ses données d'aperçu ? C'est définitif. Le dépôt GitHub n'est pas touché.`)) return;
 
     projects.list = projects.list.filter(p => p.id !== project.id);
-    if (!projects.list.length) {
-        projects.list.push({ id: `p${Date.now().toString(36)}`, name: "Projet 1", repo: '', icon: '' });
+    // Un projet archivé (☁️) n'est pas sur le téléphone : on ouvre le premier qui y est
+    let next = projects.list.find(p => !p.archived);
+    if (!next) {
+        next = { id: `p${Date.now().toString(36)}`, name: "Projet 1", repo: '', icon: '' };
+        projects.list.push(next);
     }
-    projects.active = projects.list[0].id;
+    projects.active = next.id;
     saveProjects(projects);
     PROJECT_KEYS.forEach(key => localStorage.removeItem(key));
     restoreProject(projects.active);
@@ -4240,396 +4313,5 @@ document.getElementById('cloudKeyBtn').addEventListener('click', () => {
     });
   }
 </script>
-<!-- mastercode:modules:start -->
-
-<style id="mastercode-native-style">
-html{
-  touch-action:manipulation;
-  overscroll-behavior:none;
-}
-body{
-  overscroll-behavior:none;
-  -webkit-touch-callout:none;
-  -webkit-user-select:none;
-  user-select:none;
-}
-input,textarea,[contenteditable="true"]{
-  -webkit-user-select:text;
-  user-select:text;
-}
-</style>
-<script>
-(function(){
-  document.addEventListener('gesturestart', function(e){ e.preventDefault(); }, { passive:false });
-  document.addEventListener('contextmenu', function(e){
-    var t = e.target;
-    if(t && t.closest && t.closest('input,textarea,[contenteditable="true"]')) return;
-    e.preventDefault();
-  });
-})();
-</script>
-    
-
-<script>
-(function(){
-  if(!('wakeLock' in navigator)) return;
-  var lock = null;
-  async function acquire(){
-    try{
-      lock = await navigator.wakeLock.request('screen');
-      lock.addEventListener('release', function(){ lock = null; });
-    }catch(e){}
-  }
-  document.addEventListener('visibilitychange', function(){
-    if(document.visibilityState === 'visible' && !lock) acquire();
-  });
-  document.addEventListener('pointerdown', function(){ if(!lock) acquire(); }, { once:true });
-  acquire();
-})();
-</script>
-    
-
-<style id="mastercode-update-style">
-#mastercode-update{
-  position:fixed;
-  top:calc(44px + env(safe-area-inset-top, 0px));
-  left:50%;
-  transform:translate(-50%,-300%);
-  z-index:2147483100;
-  display:flex;
-  align-items:center;
-  gap:10px;
-  max-width:calc(100% - 24px);
-  padding:7px 8px 7px 14px;
-  border-radius:999px;
-  background:rgba(17,19,25,.96);
-  border:1px solid rgba(232,184,76,.4);
-  box-shadow:0 8px 28px rgba(0,0,0,.4);
-  color:#f3d58f;
-  font:600 11px/1.2 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-  transition:transform .3s ease;
-}
-#mastercode-update.show{
-  transform:translate(-50%,0);
-}
-#mastercode-update button{
-  border:0;
-  border-radius:999px;
-  padding:7px 12px;
-  background:linear-gradient(135deg,#f5d88f,#e8b84c);
-  color:#17130a;
-  font:800 10px/1 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-  letter-spacing:.05em;
-  cursor:pointer;
-}
-</style>
-<div id="mastercode-update">
-  <span>Nouvelle version disponible</span>
-  <button type="button" id="mastercode-update-btn">RECHARGER</button>
-</div>
-<script>
-(function(){
-  if(!('serviceWorker' in navigator)) return;
-  var el = document.getElementById('mastercode-update');
-  var btn = document.getElementById('mastercode-update-btn');
-  if(!el || !btn) return;
-  function beep(notes){
-    try{
-      var AC = window.AudioContext || window.webkitAudioContext;
-      if(!AC) return;
-      var ctx = window.__mcAudio || (window.__mcAudio = new AC());
-      if(ctx.state === 'suspended') ctx.resume().catch(function(){});
-      var t0 = ctx.currentTime + .01;
-      notes.forEach(function(freq, i){
-        var osc = ctx.createOscillator();
-        var gain = ctx.createGain();
-        var t = t0 + i * .12;
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.exponentialRampToValueAtTime(.08, t + .015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + .3);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(t);
-        osc.stop(t + .32);
-      });
-    }catch(e){}
-  }
-  document.addEventListener('pointerdown', function(){
-    try{
-      var AC = window.AudioContext || window.webkitAudioContext;
-      if(!AC) return;
-      var ctx = window.__mcAudio || (window.__mcAudio = new AC());
-      if(ctx.state === 'suspended') ctx.resume().catch(function(){});
-    }catch(e){}
-  }, { once:true });
-  var had = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', function(){
-    if(had){
-      el.classList.add('show');
-      beep([523.25, 783.99]);
-    }
-    had = true;
-  });
-  document.addEventListener('visibilitychange', function(){
-    if(document.visibilityState !== 'visible') return;
-    navigator.serviceWorker.getRegistration().then(function(r){
-      if(r) r.update().catch(function(){});
-    }).catch(function(){});
-  });
-  btn.addEventListener('click', function(){ location.reload(); });
-})();
-</script>
-    
-
-<script>
-(function(){
-  if(!navigator.vibrate) return;
-  document.addEventListener('click', function(e){
-    var t = e.target && e.target.closest ? e.target.closest('button,[role="button"],a,input[type="button"],input[type="submit"]') : null;
-    if(t) navigator.vibrate(8);
-  }, true);
-})();
-</script>
-    
-
-<script>
-(function(){
-  var DARK = '#030917';
-  var LIGHT = '#ffffff';
-  var mq = window.matchMedia('(prefers-color-scheme: dark)');
-  function apply(){
-    var tag = document.querySelector('meta[name="theme-color"]');
-    if(!tag){
-      tag = document.createElement('meta');
-      tag.setAttribute('name', 'theme-color');
-      document.head.appendChild(tag);
-    }
-    tag.setAttribute('content', mq.matches ? DARK : LIGHT);
-  }
-  apply();
-  if(mq.addEventListener) mq.addEventListener('change', apply);
-})();
-</script>
-    
-
-<style id="mastercode-install-style">
-#mastercode-install{
-  position:fixed;
-  left:16px;
-  right:16px;
-  bottom:calc(16px + env(safe-area-inset-bottom, 0px));
-  z-index:2147483000;
-  width:auto;
-  max-width:460px;
-  margin:0 auto;
-  font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-}
-#mastercode-install[hidden],
-#mastercode-install-panel[hidden]{
-  display:none!important;
-}
-#mastercode-install-button{
-  width:100%;
-  min-height:54px;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  gap:11px;
-  padding:13px 20px;
-  border:1px solid rgba(255,224,155,.5);
-  border-radius:17px;
-  color:#17130a;
-  background:linear-gradient(135deg,#f5d88f 0%,#e8b84c 48%,#d6a23a 100%);
-  box-shadow:0 9px 30px rgba(0,0,0,.3),0 0 24px rgba(232,184,76,.16);
-  font-size:13px;
-  font-weight:850;
-  letter-spacing:.045em;
-  cursor:pointer;
-  -webkit-tap-highlight-color:transparent;
-  transition:transform .15s ease,filter .15s ease;
-}
-#mastercode-install-button:active{
-  transform:scale(.98);
-  filter:brightness(.95);
-}
-#mastercode-install-button svg{
-  width:21px;
-  height:21px;
-  flex-shrink:0;
-}
-#mastercode-install-panel{
-  margin-bottom:10px;
-  padding:17px;
-  color:#f8fafc;
-  background:rgba(17,19,25,.97);
-  border:1px solid rgba(232,184,76,.3);
-  border-radius:18px;
-  box-shadow:0 14px 45px rgba(0,0,0,.48);
-  backdrop-filter:blur(18px);
-  -webkit-backdrop-filter:blur(18px);
-}
-#mastercode-install-panel .mc-install-title{
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:10px;
-  margin-bottom:12px;
-  color:#f3d58f;
-  font-size:14px;
-  font-weight:850;
-}
-#mastercode-install-panel .mc-install-close{
-  width:30px;
-  height:30px;
-  border:1px solid rgba(255,255,255,.1);
-  border-radius:9px;
-  color:#cbd5e1;
-  background:rgba(255,255,255,.06);
-  font-size:19px;
-  cursor:pointer;
-}
-#mastercode-install-panel .mc-install-step{
-  display:flex;
-  align-items:flex-start;
-  gap:11px;
-  margin-top:12px;
-  color:#cbd5e1;
-  font-size:12px;
-  line-height:1.55;
-}
-#mastercode-install-panel .mc-install-number{
-  width:25px;
-  height:25px;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  flex-shrink:0;
-  border-radius:8px;
-  color:#e8b84c;
-  background:rgba(232,184,76,.12);
-  font-size:11px;
-  font-weight:900;
-}
-#mastercode-install-panel strong{
-  color:#fff;
-}
-#mastercode-install-panel .mc-install-note{
-  margin-top:13px;
-  padding-top:11px;
-  border-top:1px solid rgba(255,255,255,.08);
-  color:#94a3b8;
-  font-size:10px;
-  line-height:1.5;
-}
-@media(min-width:700px){
-  #mastercode-install{
-    bottom:24px;
-  }
-}
-</style>
-
-<div id="mastercode-install" hidden>
-  <div id="mastercode-install-panel" hidden>
-    <div class="mc-install-title">
-      <span>Installer sur votre téléphone</span>
-      <button type="button" class="mc-install-close" id="mastercode-install-close" aria-label="Fermer">×</button>
-    </div>
-    <div class="mc-install-step">
-      <span class="mc-install-number">1</span>
-      <span>Appuyez sur le bouton <strong>Partager</strong> de Safari.</span>
-    </div>
-    <div class="mc-install-step">
-      <span class="mc-install-number">2</span>
-      <span>Faites défiler les options et choisissez <strong>Sur l’écran d’accueil</strong>.</span>
-    </div>
-    <div class="mc-install-step">
-      <span class="mc-install-number">3</span>
-      <span>Appuyez sur <strong>Ajouter</strong> pour installer l’application.</span>
-    </div>
-    <div class="mc-install-note">L’application sera accessible directement depuis l’écran d’accueil de votre iPhone.</div>
-  </div>
-
-  <button type="button" id="mastercode-install-button">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="4" y="3" width="16" height="18" rx="3"/>
-      <path d="M12 8v8M8.5 12.5 12 16l3.5-3.5"/>
-    </svg>
-    <span>INSTALLER L’APPLICATION</span>
-  </button>
-</div>
-
-<script>
-(function(){
-  'use strict';
-
-  const root = document.getElementById('mastercode-install');
-  const button = document.getElementById('mastercode-install-button');
-  const panel = document.getElementById('mastercode-install-panel');
-  const close = document.getElementById('mastercode-install-close');
-
-  if(!root || !button || !panel) return;
-
-  const standalone = window.matchMedia('(display-mode: standalone)').matches ||
-    window.navigator.standalone === true;
-
-  if(standalone) return;
-
-  const ua = navigator.userAgent || '';
-  const isIOS = /iphone|ipad|ipod/i.test(ua) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
-  let deferredPrompt = null;
-
-  if(isIOS){
-    root.hidden = false;
-  }
-
-  window.addEventListener('beforeinstallprompt', function(event){
-    event.preventDefault();
-    deferredPrompt = event;
-    root.hidden = false;
-    panel.hidden = true;
-  });
-
-  button.addEventListener('click', async function(){
-    if(deferredPrompt){
-      const promptEvent = deferredPrompt;
-      deferredPrompt = null;
-
-      try{
-        await promptEvent.prompt();
-        const result = await promptEvent.userChoice;
-
-        if(result && result.outcome === 'accepted'){
-          root.hidden = true;
-          panel.hidden = true;
-        }
-      }catch(error){
-        console.error('Installation PWA:', error);
-      }
-      return;
-    }
-
-    if(isIOS){
-      panel.hidden = !panel.hidden;
-    }
-  });
-
-  if(close){
-    close.addEventListener('click', function(){
-      panel.hidden = true;
-    });
-  }
-
-  window.addEventListener('appinstalled', function(){
-    root.hidden = true;
-    panel.hidden = true;
-    deferredPrompt = null;
-  });
-})();
-</script>
-    
 </body>
 </html>
